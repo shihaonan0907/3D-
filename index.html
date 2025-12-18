@@ -1,0 +1,456 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta http-equiv="Content-Style-Type" content="text/css">
+  <title></title>
+  <meta name="Generator" content="Cocoa HTML Writer">
+  <meta name="CocoaVersion" content="2487.7">
+  <style type="text/css">
+    p.p1 {margin: 0.0px 0.0px 0.0px 0.0px; font: 12.0px Helvetica}
+    p.p2 {margin: 0.0px 0.0px 0.0px 0.0px; font: 12.0px Helvetica; min-height: 14.0px}
+  </style>
+</head>
+<body>
+<p class="p1">&lt;!DOCTYPE html&gt;</p>
+<p class="p1">&lt;html lang="zh-CN"&gt;</p>
+<p class="p1">&lt;head&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;meta charset="UTF-8"&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;title&gt;WebAR 流体粒子互动系统 (Three.js + MediaPipe)&lt;/title&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;style&gt;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>body { margin: 0; overflow: hidden; background-color: #000; }</p>
+<p class="p1"><span class="Apple-converted-space">        </span>#canvas-container { width: 100%; height: 100%; position: absolute; top:0; left:0; z-index: 2;}</p>
+<p class="p1"><span class="Apple-converted-space">        </span>#video-feed { position: absolute; top: 0; left: 0; visibility: hidden; z-index: 1; transform: scaleX(-1); }</p>
+<p class="p1"><span class="Apple-converted-space">        </span>#loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); color: #0ff; font-family: sans-serif; z-index: 10; pointer-events: none;}</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;/style&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;script type="importmap"&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>{</p>
+<p class="p1"><span class="Apple-converted-space">        </span>"imports": {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>"three": "https://unpkg.com/three@0.160.0/build/three.module.js"</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p1"><span class="Apple-converted-space">    </span>}</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;/script&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;script src="https://unpkg.com/@mediapipe/tasks-vision@0.10.9/vision_bundle.js" crossorigin="anonymous"&gt;&lt;/script&gt;</p>
+<p class="p1">&lt;/head&gt;</p>
+<p class="p1">&lt;body&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;div id="loading"&gt;正在初始化 AI 模型与物理引擎...&lt;br&gt;请允许摄像头权限。&lt;/div&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;video id="video-feed" autoplay playsinline&gt;&lt;/video&gt;</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;div id="canvas-container"&gt;&lt;/div&gt;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;script type="module"&gt;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>import * as THREE from 'three';</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 配置项 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const CONF = {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>PARTICLE_COUNT: 16000,</p>
+<p class="p1"><span class="Apple-converted-space">            </span>COLOR: 0x00ffff, // 青色</p>
+<p class="p1"><span class="Apple-converted-space">            </span>PARTICLE_SIZE: 0.6,</p>
+<p class="p1"><span class="Apple-converted-space">            </span>PHYSICS: {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>MAX_SPEED: 1.5,<span class="Apple-converted-space">    </span>// 最大速度</p>
+<p class="p1"><span class="Apple-converted-space">                </span>STEER_FORCE: 0.08, // 转向目标的最大力</p>
+<p class="p1"><span class="Apple-converted-space">                </span>FRICTION: 0.96,<span class="Apple-converted-space">    </span>// 阻力 (0-1)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>EXPLODE_POWER: 3.0, // 切换时的爆发力</p>
+<p class="p1"><span class="Apple-converted-space">                </span>WIND_FORCE: 0.5 <span class="Apple-converted-space">    </span>// 挥手风力</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p1"><span class="Apple-converted-space">        </span>};</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>let renderer, scene, camera, particleSystem;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let positions, velocities, targets; // Float32Arrays for physics</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let handLandmarker;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let videoElement;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let lastVideoTime = -1;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let currentGesture = 'open'; // 默认状态</p>
+<p class="p1"><span class="Apple-converted-space">        </span>let isExploding = false;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// 手势交互数据</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const handInteraction = {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>hasHand: false,</p>
+<p class="p1"><span class="Apple-converted-space">            </span>position: new THREE.Vector3(), // 当前手掌中心</p>
+<p class="p1"><span class="Apple-converted-space">            </span>lastPosition: new THREE.Vector3(), // 上一帧位置</p>
+<p class="p1"><span class="Apple-converted-space">            </span>velocity: new THREE.Vector3(), // 手掌移动速度</p>
+<p class="p1"><span class="Apple-converted-space">            </span>handSize: 0 // 手掌大小（用于深度缩放）</p>
+<p class="p1"><span class="Apple-converted-space">        </span>};</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// 形状数据缓存</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const shapes = {};</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 初始化 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>async function init() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 1. Three.js 环境搭建</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const container = document.getElementById('canvas-container');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // 性能优化</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer.setSize(window.innerWidth, window.innerHeight);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer.setClearColor(0x000000, 1); // 纯黑背景</p>
+<p class="p1"><span class="Apple-converted-space">            </span>container.appendChild(renderer.domElement);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>scene = new THREE.Scene();</p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 稍微后退相机，留出操作空间</p>
+<p class="p1"><span class="Apple-converted-space">            </span>camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>camera.position.z = 50;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 2. 预计算所有形状的点数据</p>
+<p class="p1"><span class="Apple-converted-space">            </span>preCalculateShapes();</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 3. 创建粒子系统 (物理基础)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>createPhysicsParticles();</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 4. MediaPipe &amp; 摄像头初始化</p>
+<p class="p1"><span class="Apple-converted-space">            </span>videoElement = document.getElementById("video-feed");</p>
+<p class="p1"><span class="Apple-converted-space">            </span>try {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const vision = await FilesetResolver.forVisionTasks(</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>"https://unpkg.com/@mediapipe/tasks-vision@0.10.9/wasm"</p>
+<p class="p1"><span class="Apple-converted-space">                </span>);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>handLandmarker = await HandLandmarker.createFromOptions(vision, {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>baseOptions: {</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>delegate: "GPU"</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>},</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>runningMode: "VIDEO",</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>numHands: 1</p>
+<p class="p1"><span class="Apple-converted-space">                </span>});</p>
+<p class="p2"><span class="Apple-converted-space">                </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });</p>
+<p class="p1"><span class="Apple-converted-space">                </span>videoElement.srcObject = stream;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>videoElement.onloadeddata = () =&gt; {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>document.getElementById('loading').style.display = 'none';</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>animate();</p>
+<p class="p1"><span class="Apple-converted-space">                </span>};</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>} catch (e) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>document.getElementById('loading').innerHTML = `初始化失败: ${e.message}`;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>console.error(e);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>window.addEventListener('resize', onWindowResize);</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 粒子系统创建 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>function createPhysicsParticles() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>positions = new Float32Array(CONF.PARTICLE_COUNT * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>velocities = new Float32Array(CONF.PARTICLE_COUNT * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>targets = new Float32Array(CONF.PARTICLE_COUNT * 3);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 初始化位置（随机分布在屏幕外）</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for (let i = 0; i &lt; CONF.PARTICLE_COUNT * 3; i += 3) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>positions[i] = (Math.random() - 0.5) * 200;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>positions[i + 1] = (Math.random() - 0.5) * 200;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>positions[i + 2] = (Math.random() - 0.5) * 100;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 速度初始化为0</p>
+<p class="p1"><span class="Apple-converted-space">                </span>velocities[i] = velocities[i+1] = velocities[i+2] = 0;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 设置初始目标</p>
+<p class="p1"><span class="Apple-converted-space">            </span>setTargetShape('open');</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>const geometry = new THREE.BufferGeometry();</p>
+<p class="p1"><span class="Apple-converted-space">            </span>geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 程序生成圆形柔化纹理</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const canvas = document.createElement('canvas');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>canvas.width = 32; canvas.height = 32;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const ctx = canvas.getContext('2d');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const grad = ctx.createRadialGradient(16,16,0,16,16,16);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>grad.addColorStop(0, 'rgba(255,255,255,1)');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>grad.addColorStop(1, 'rgba(255,255,255,0)');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>ctx.fillStyle = grad; ctx.fillRect(0,0,32,32);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const texture = new THREE.CanvasTexture(canvas);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>const material = new THREE.PointsMaterial({</p>
+<p class="p1"><span class="Apple-converted-space">                </span>color: CONF.COLOR,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>size: CONF.PARTICLE_SIZE,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>map: texture,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>transparent: true,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>blending: THREE.AdditiveBlending,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>depthWrite: false,</p>
+<p class="p1"><span class="Apple-converted-space">                </span>opacity: 0.8</p>
+<p class="p1"><span class="Apple-converted-space">            </span>});</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>particleSystem = new THREE.Points(geometry, material);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>scene.add(particleSystem);</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 形状生成算法 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>function preCalculateShapes() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const count = CONF.PARTICLE_COUNT;</p>
+<p class="p2"><span class="Apple-converted-space">            </span></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 1. 球体 (Open Hand)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>shapes.open = new Float32Array(count * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const radius = 18;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for (let i = 0; i &lt; count; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const phi = Math.acos(-1 + (2 * i) / count);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const theta = Math.sqrt(count * Math.PI) * phi;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.open[i*3] = radius * Math.cos(theta) * Math.sin(phi);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.open[i*3+1] = radius * Math.sin(theta) * Math.sin(phi);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.open[i*3+2] = radius * Math.cos(phi);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 2. 圆环 (Fist)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>shapes.fist = new Float32Array(count * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const R = 15; const r = 4;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for(let i=0; i&lt;count; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const u = Math.random() * Math.PI * 2;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const v = Math.random() * Math.PI * 2;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.fist[i*3] = (R + r * Math.cos(v)) * Math.cos(u);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.fist[i*3+1] = (R + r * Math.cos(v)) * Math.sin(u);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.fist[i*3+2] = r * Math.sin(v);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 3. 星形 (Index Pointing)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>shapes.point = new Float32Array(count * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for(let i=0; i&lt;count; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>// 简单的五角星参数方程变体</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const angle = (i / count) * Math.PI * 2 * 5; // 绕5圈</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const baseRad = 15;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const mod = 5 + 3 * Math.cos(angle * 5);<span class="Apple-converted-space"> </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.point[i*3] = Math.cos(angle) * (baseRad + mod);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.point[i*3+1] = Math.sin(angle) * (baseRad + mod);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.point[i*3+2] = (Math.random() - 0.5) * 5; // 给点厚度</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 4. 爱心 (Thumb Up)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>shapes.thumbUp = new Float32Array(count * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for (let i = 0; i &lt; count; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let t = (i / count) * 2 * Math.PI;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let x = 16 * Math.pow(Math.sin(t), 3);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 随机填充内部</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const scale = Math.random();</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.thumbUp[i*3] = x * scale;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.thumbUp[i*3+1] = y * scale;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>shapes.thumbUp[i*3+2] = (Math.random()-0.5) * 8 * scale;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 5. 文字 "我是 Mok" (Victory/Scissors) - 通过 Canvas 生成</p>
+<p class="p1"><span class="Apple-converted-space">            </span>shapes.victory = generateTextData("我是 Mok");</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>function generateTextData(text) {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const txtCanvas = document.createElement('canvas');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const size = 256;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>txtCanvas.width = size; txtCanvas.height = size;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const tCtx = txtCanvas.getContext('2d');</p>
+<p class="p1"><span class="Apple-converted-space">            </span>tCtx.fillStyle = '#000'; tCtx.fillRect(0,0,size,size);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>tCtx.fillStyle = '#fff'; tCtx.font = 'bold 60px sans-serif';</p>
+<p class="p1"><span class="Apple-converted-space">            </span>tCtx.textAlign = 'center'; tCtx.textBaseline = 'middle';</p>
+<p class="p1"><span class="Apple-converted-space">            </span>tCtx.fillText(text, size/2, size/2);</p>
+<p class="p2"><span class="Apple-converted-space">            </span></p>
+<p class="p1"><span class="Apple-converted-space">            </span>const imgData = tCtx.getImageData(0,0,size,size).data;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const validPixels = [];</p>
+<p class="p1"><span class="Apple-converted-space">            </span>for(let y=0; y&lt;size; y+=2) { // 采样步长2，减少计算量</p>
+<p class="p1"><span class="Apple-converted-space">                </span>for(let x=0; x&lt;size; x+=2) {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>if(imgData[(y*size+x)*4] &gt; 128) { // 亮度阈值</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>validPixels.push({x: (x/size - 0.5)*50, y: -(y/size - 0.5)*50}); // 映射到 3D 空间并翻转Y</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>}</p>
+<p class="p1"><span class="Apple-converted-space">                </span>}</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><span class="Apple-converted-space">            </span></p>
+<p class="p1"><span class="Apple-converted-space">            </span>const data = new Float32Array(CONF.PARTICLE_COUNT * 3);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>if (validPixels.length === 0) return data;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>for(let i=0; i&lt;CONF.PARTICLE_COUNT; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 如果像素点不够，循环使用</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const p = validPixels[i % validPixels.length];</p>
+<p class="p1"><span class="Apple-converted-space">                </span>data[i*3] = p.x + (Math.random()-0.5)*1; // 加一点随机抖动</p>
+<p class="p1"><span class="Apple-converted-space">                </span>data[i*3+1] = p.y + (Math.random()-0.5)*1;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>data[i*3+2] = (Math.random()-0.5)*4;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p1"><span class="Apple-converted-space">            </span>return data;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>function setTargetShape(shapeKey) {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>if (!shapes[shapeKey]) return;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 触发爆炸效果</p>
+<p class="p1"><span class="Apple-converted-space">            </span>isExploding = true;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 复制目标数据</p>
+<p class="p1"><span class="Apple-converted-space">            </span>targets.set(shapes[shapeKey]);</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 核心：物理更新循环 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const tempVec = new THREE.Vector3();</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const targetVec = new THREE.Vector3();</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const velVec = new THREE.Vector3();</p>
+<p class="p1"><span class="Apple-converted-space">        </span>const forceVec = new THREE.Vector3();</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>function updatePhysics() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const pArr = particleSystem.geometry.attributes.position.array;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 计算手掌速度 (简单的一阶差分)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>handInteraction.velocity.subVectors(handInteraction.position, handInteraction.lastPosition);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const handSpeedSq = handInteraction.velocity.lengthSq();</p>
+<p class="p1"><span class="Apple-converted-space">            </span>const isWavingFast = handSpeedSq &gt; 15; // 挥手速度阈值</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>for (let i = 0; i &lt; CONF.PARTICLE_COUNT; i++) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const idx = i * 3;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>tempVec.set(pArr[idx], pArr[idx+1], pArr[idx+2]); // 当前位置</p>
+<p class="p1"><span class="Apple-converted-space">                </span>targetVec.set(targets[idx], targets[idx+1], targets[idx+2]); // 目标位置</p>
+<p class="p1"><span class="Apple-converted-space">                </span>velVec.set(velocities[idx], velocities[idx+1], velocities[idx+2]); // 当前速度</p>
+<p class="p1"><span class="Apple-converted-space">                </span>forceVec.set(0,0,0);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 1. 切换状态时的爆炸力 (只在触发帧应用)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>if (isExploding) {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>forceVec.copy(tempVec).normalize().multiplyScalar(CONF.PHYSICS.EXPLODE_POWER * (Math.random() + 0.5));</p>
+<p class="p1"><span class="Apple-converted-space">                </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 2. 转向力 (Steering Behavior: Seek)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 期望速度向量指向目标</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const desired = targetVec.sub(tempVec);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const d = desired.length();</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 到达行为：接近目标时减速</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let speed = CONF.PHYSICS.MAX_SPEED;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>if (d &lt; 10) speed = THREE.MathUtils.mapLinear(d, 0, 10, 0, CONF.PHYSICS.MAX_SPEED);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>desired.normalize().multiplyScalar(speed);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 转向力 = 期望速度 - 当前速度</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const steer = desired.sub(velVec).clampLength(0, CONF.PHYSICS.STEER_FORCE);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>forceVec.add(steer);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 3. 挥手风暴交互</p>
+<p class="p1"><span class="Apple-converted-space">                </span>if (handInteraction.hasHand &amp;&amp; isWavingFast) {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>const distToHand = tempVec.distanceTo(handInteraction.position);</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>// 距离越近受风力越大</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>if (distToHand &lt; 25) {</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>const windEffect = handInteraction.velocity.clone().normalize();</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>// 力度与距离成反比</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>const power = (1 - distToHand/25) * CONF.PHYSICS.WIND_FORCE * Math.sqrt(handSpeedSq) * 0.1;</p>
+<p class="p1"><span class="Apple-converted-space">                        </span>forceVec.add(windEffect.multiplyScalar(power));</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>}</p>
+<p class="p1"><span class="Apple-converted-space">                </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 物理积分: 速度 += 加速度(力), 位置 += 速度</p>
+<p class="p1"><span class="Apple-converted-space">                </span>velVec.add(forceVec);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>velVec.multiplyScalar(CONF.PHYSICS.FRICTION); // 阻力/阻尼</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 更新 buffer</p>
+<p class="p1"><span class="Apple-converted-space">                </span>velocities[idx] = velVec.x; velocities[idx+1] = velVec.y; velocities[idx+2] = velVec.z;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>pArr[idx] += velVec.x; pArr[idx+1] += velVec.y; pArr[idx+2] += velVec.z;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><span class="Apple-converted-space">            </span></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 重置标志位和状态</p>
+<p class="p1"><span class="Apple-converted-space">            </span>isExploding = false;<span class="Apple-converted-space"> </span></p>
+<p class="p1"><span class="Apple-converted-space">            </span>handInteraction.lastPosition.copy(handInteraction.position);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>particleSystem.geometry.attributes.position.needsUpdate = true;</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- MediaPipe 手势识别与逻辑 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>function detectHandAndGesture(result) {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>handInteraction.hasHand = result.landmarks.length &gt; 0;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>if (handInteraction.hasHand) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const landmarks = result.landmarks[0];</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 1. 计算手掌中心和大小（用于交互）</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 使用手腕(0)和中指根(9)的中点作为手心估算</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const palmCenterX = (landmarks[0].x + landmarks[9].x) / 2;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const palmCenterY = (landmarks[0].y + landmarks[9].y) / 2;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const palmCenterZ = (landmarks[0].z + landmarks[9].z) / 2;</p>
+<p class="p2"><span class="Apple-converted-space">                </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 将归一化坐标映射到 3D 世界坐标 (大概范围)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 注意：MediaPipe x 向右，y 向下。Three.js y 向上。需要翻转 Y。</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 这里的映射参数需要根据相机距离进行微调以获得最佳手感</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const mapX = (palmCenterX - 0.5) * 80;<span class="Apple-converted-space"> </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>const mapY = -(palmCenterY - 0.5) * 60;<span class="Apple-converted-space"> </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// Z 深度映射简单处理</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const mapZ = palmCenterZ * -80;<span class="Apple-converted-space"> </span></p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 使用 lerp 平滑手掌位置移动</p>
+<p class="p1"><span class="Apple-converted-space">                </span>handInteraction.position.x += (mapX - handInteraction.position.x) * 0.3;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>handInteraction.position.y += (mapY - handInteraction.position.y) * 0.3;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>handInteraction.position.z += (mapZ - handInteraction.position.z) * 0.3;</p>
+<p class="p2"><span class="Apple-converted-space">                </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 计算手掌边界框大小 (简单估算深度推拉)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let minX=1, minY=1, maxX=0, maxY=0;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>landmarks.forEach(lm =&gt; {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>minX = Math.min(minX, lm.x); minY = Math.min(minY, lm.y);</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>maxX = Math.max(maxX, lm.x); maxY = Math.max(maxY, lm.y);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>});</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const boxArea = (maxX-minX) * (maxY-minY);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>handInteraction.handSize += (boxArea - handInteraction.handSize) * 0.1; // 平滑</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 2. 简易手势识别逻辑</p>
+<p class="p1"><span class="Apple-converted-space">                </span>let newGesture = currentGesture;</p>
+<p class="p2"><span class="Apple-converted-space">                </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 判断手指是否伸直 (指尖到掌心的距离 &gt; 指关节到掌心的距离)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const isStraight = (tipIdx, jointIdx) =&gt; {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>// 简单判断：指尖的Y轴一般比关节高(数值小)</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>// 更准确的是计算向量夹角或距离，这里用简化版</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>const palmY = landmarks[0].y;</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>return landmarks[tipIdx].y &lt; landmarks[jointIdx].y &amp;&amp; landmarks[tipIdx].y &lt; palmY;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>};</p>
+<p class="p2"><span class="Apple-converted-space">                </span></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 拇指判断略有不同，判断X轴张开</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const isThumbStraight = landmarks[4].x &lt; landmarks[3].x &amp;&amp; landmarks[4].x &lt; landmarks[2].x;<span class="Apple-converted-space"> </span></p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>const thumb = isThumbStraight;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const index = isStraight(8, 6);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const middle = isStraight(12, 10);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const ring = isStraight(16, 14);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const pinky = isStraight(20, 18);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const extendedCount = [thumb,index,middle,ring,pinky].filter(Boolean).length;</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 状态机判断</p>
+<p class="p1"><span class="Apple-converted-space">                </span>if (extendedCount === 5) newGesture = 'open'; // 张手 -&gt; 球</p>
+<p class="p1"><span class="Apple-converted-space">                </span>else if (extendedCount === 0) newGesture = 'fist'; // 握拳 -&gt; 圆环</p>
+<p class="p1"><span class="Apple-converted-space">                </span>else if (index &amp;&amp; middle &amp;&amp; !ring &amp;&amp; !pinky) newGesture = 'victory'; // 剪刀手 -&gt; 文字</p>
+<p class="p1"><span class="Apple-converted-space">                </span>else if (index &amp;&amp; !middle &amp;&amp; !ring &amp;&amp; !pinky &amp;&amp; !thumb) newGesture = 'point'; // 食指 -&gt; 星</p>
+<p class="p1"><span class="Apple-converted-space">                </span>else if (thumb &amp;&amp; !index &amp;&amp; !middle &amp;&amp; !ring &amp;&amp; !pinky) newGesture = 'thumbUp'; // 竖大拇指 -&gt; 爱心</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 如果手势改变，触发切换</p>
+<p class="p1"><span class="Apple-converted-space">                </span>if (newGesture !== currentGesture) {</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>currentGesture = newGesture;</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>console.log("Gesture detected:", currentGesture);</p>
+<p class="p1"><span class="Apple-converted-space">                    </span>setTargetShape(currentGesture);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>}</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// --- 主循环 ---</p>
+<p class="p1"><span class="Apple-converted-space">        </span>function animate() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>requestAnimationFrame(animate);</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 1. MediaPipe 检测</p>
+<p class="p1"><span class="Apple-converted-space">            </span>if (videoElement.currentTime !== lastVideoTime) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>lastVideoTime = videoElement.currentTime;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const startTimeMs = performance.now();</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const results = handLandmarker.detectForVideo(videoElement, startTimeMs);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>detectHandAndGesture(results);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 2. 应用深度推拉交互 (缩放整个系统)</p>
+<p class="p1"><span class="Apple-converted-space">            </span>if (handInteraction.hasHand) {</p>
+<p class="p1"><span class="Apple-converted-space">                </span>// 根据手掌大小区域映射缩放比例 (0.1 - 0.4 经验区间)</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const targetScale = THREE.MathUtils.mapLinear(handInteraction.handSize, 0.1, 0.4, 0.8, 1.5);</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const s = particleSystem.scale.x;</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>// 平滑缩放</p>
+<p class="p1"><span class="Apple-converted-space">                </span>const newScale = s + (targetScale - s) * 0.05;</p>
+<p class="p1"><span class="Apple-converted-space">                </span>particleSystem.scale.set(newScale, newScale, newScale);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>} else {</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>// 无手时缓慢复原</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>const s = particleSystem.scale.x;</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>const newScale = s + (1.0 - s) * 0.02;</p>
+<p class="p1"><span class="Apple-converted-space">                 </span>particleSystem.scale.set(newScale, newScale, newScale);</p>
+<p class="p1"><span class="Apple-converted-space">            </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 3. 物理计算更新</p>
+<p class="p1"><span class="Apple-converted-space">            </span>updatePhysics();</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 4. 渲染</p>
+<p class="p1"><span class="Apple-converted-space">            </span>// 让粒子系统缓慢自转增加动感</p>
+<p class="p1"><span class="Apple-converted-space">            </span>particleSystem.rotation.y += 0.001;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer.render(scene, camera);</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>function onWindowResize() {</p>
+<p class="p1"><span class="Apple-converted-space">            </span>camera.aspect = window.innerWidth / window.innerHeight;</p>
+<p class="p1"><span class="Apple-converted-space">            </span>camera.updateProjectionMatrix();</p>
+<p class="p1"><span class="Apple-converted-space">            </span>renderer.setSize(window.innerWidth, window.innerHeight);</p>
+<p class="p1"><span class="Apple-converted-space">        </span>}</p>
+<p class="p2"><br></p>
+<p class="p1"><span class="Apple-converted-space">        </span>// 启动</p>
+<p class="p1"><span class="Apple-converted-space">        </span>init();</p>
+<p class="p1"><span class="Apple-converted-space">    </span>&lt;/script&gt;</p>
+<p class="p1">&lt;/body&gt;</p>
+<p class="p1">&lt;/html&gt;</p>
+</body>
+</html>
